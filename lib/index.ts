@@ -37,7 +37,10 @@ class CronParser<T extends string> implements ICronParser {
    * Parses a string in the format "@every_<value>_<unit>" and returns the corresponding cron expression.
    */
   private parseEveryStr(str: EveryStrType): string {
-    const [, value, unit] = str.split("_");
+    if (typeof str !== "string") return "* * * * * *";
+    const parts = str.split("_");
+    if (parts.length < 3) return "* * * * * *";
+    const [, value, unit] = parts;
     switch (unit) {
       case "seconds":
         return `*/${value} * * * * *`;
@@ -62,8 +65,13 @@ class CronParser<T extends string> implements ICronParser {
    * Parses a string in the format "@at_<time>" and returns the corresponding cron expression.
    */
   private parseAtHourStr(str: AtHourStrType): string {
-    const [, time] = str.split("_");
+    if (typeof str !== "string") return "* * * * * *";
+    const parts = str.split("_");
+    if (parts.length < 2) return "* * * * * *";
+    const [, time] = parts;
+    if (!time || typeof time !== "string" || !time.includes(":")) return "* * * * * *";
     const [hour, minute] = time.split(":");
+    if (hour === undefined || minute === undefined) return "* * * * * *";
     return `0 ${minute} ${hour} * * *`;
   }
 
@@ -71,7 +79,10 @@ class CronParser<T extends string> implements ICronParser {
    * Parses a string in the format "@on_<day>_<unit>" and returns the corresponding cron expression.
    */
   private parseOnDayStr(str: OnDayStrType): string {
-    const [, day, _unit] = str.split("_");
+    if (typeof str !== "string") return "* * * * * *";
+    const parts = str.split("_");
+    if (parts.length < 3) return "* * * * * *";
+    const [, day, _unit] = parts;
     const days = new Map([
       ["sunday", 0],
       ["monday", 1],
@@ -81,14 +92,20 @@ class CronParser<T extends string> implements ICronParser {
       ["friday", 5],
       ["saturday", 6],
     ]);
-    return `0 0 0 * * ${days.get(day)}`;
+    const dayNum = days.get(day);
+    if (dayNum === undefined) return "* * * * * *";
+    return `0 0 0 * * ${dayNum}`;
   }
 
   /**
    * Parses a string in the format "@between_<start>_<end>" and returns the corresponding cron expression.
    */
   private parseBetweenStr(str: BetweenStrType): string {
-    const [, start, end] = str.split("_");
+    if (typeof str !== "string") return "* * * * * *";
+    const parts = str.split("_");
+    if (parts.length < 3) return "* * * * * *";
+    const [, start, end] = parts;
+    if (!start || !end) return "* * * * * *";
     return `0 0 ${start}-${end} * * *`;
   }
 
@@ -96,22 +113,23 @@ class CronParser<T extends string> implements ICronParser {
    * Parses the input string and returns the corresponding cron expression.
    */
   private parseStr(str: string): CronExpressionType<T> {
+    if (typeof str !== "string") return "" as CronExpressionType<T>;
     if (this.aliases.has(str as CronExpression)) {
       return (
         (this.aliases.get(str as CronExpression) as CronExpressionType<T>) ||
         ("" as CronExpressionType<T>)
       );
     }
-    if (str.includes("@every_")) {
+    if (typeof str === "string" && str.indexOf("@every_") === 0) {
       return this.parseEveryStr(str as EveryStrType) as CronExpressionType<T>;
     }
-    if (str.includes("@at_")) {
+    if (typeof str === "string" && str.indexOf("@at_") === 0) {
       return this.parseAtHourStr(str as AtHourStrType) as CronExpressionType<T>;
     }
-    if (str.includes("@on_")) {
+    if (typeof str === "string" && str.indexOf("@on_") === 0) {
       return this.parseOnDayStr(str as OnDayStrType) as CronExpressionType<T>;
     }
-    if (str.includes("@between_")) {
+    if (typeof str === "string" && str.indexOf("@between_") === 0) {
       return this.parseBetweenStr(
         str as BetweenStrType,
       ) as CronExpressionType<T>;
@@ -125,8 +143,14 @@ class CronParser<T extends string> implements ICronParser {
    */
   parse(): CronTime {
     this.cron = this.parseStr(this.cron);
-    const [second, minute, hour, dayOfMonth, month, dayOfWeek] =
-      this.cron.split(" ");
+    if (typeof this.cron !== "string") {
+      throw new Error("Invalid cron expression: not a string");
+    }
+    const parts = this.cron.split(" ");
+    if (parts.length !== 6) {
+      throw new Error("Invalid cron expression: must have 6 fields");
+    }
+    const [second, minute, hour, dayOfMonth, month, dayOfWeek] = parts;
     return {
       second: this.parseCronTime(second, 0, 59),
       minute: this.parseCronTime(minute, 0, 59),
@@ -155,8 +179,11 @@ class CronParser<T extends string> implements ICronParser {
     next.setMilliseconds(0);
     next.setSeconds(next.getSeconds() + 1);
 
+    // Prevent infinite loop in case of invalid cronTime
+    let safety = 0;
     while (!this.checkCronTime(cronTime, next)) {
       next.setSeconds(next.getSeconds() + 1);
+      if (++safety > 100000) throw new Error("Infinite loop detected in getNext()");
     }
 
     return next;
@@ -180,8 +207,11 @@ class CronParser<T extends string> implements ICronParser {
     previous.setMilliseconds(0);
     previous.setSeconds(previous.getSeconds() - 1);
 
+    // Prevent infinite loop in case of invalid cronTime
+    let safety = 0;
     while (!this.checkCronTime(cronTime, previous)) {
       previous.setSeconds(previous.getSeconds() - 1);
+      if (++safety > 100000) throw new Error("Infinite loop detected in getPrevious()");
     }
 
     return previous;
@@ -192,37 +222,45 @@ class CronParser<T extends string> implements ICronParser {
    */
   private parseCronTime(cronTime: string, min: number, max: number): number[] {
     const result: number[] = [];
+    if (typeof cronTime !== "string" || cronTime.length === 0) return result;
     switch (true) {
       case cronTime === "*":
         for (let i = min; i <= max; i++) {
           result.push(i);
         }
         break;
-      case cronTime.includes("-"): {
+      case typeof cronTime === "string" && cronTime.indexOf("-") !== -1: {
         const [start, end] = cronTime.split("-");
         const step = this.getStep(cronTime);
-        for (let i = parseInt(start); i <= parseInt(end); i += step) {
+        const startNum = parseInt(start);
+        const endNum = parseInt(end);
+        if (isNaN(startNum) || isNaN(endNum)) break;
+        for (let i = startNum; i <= endNum; i += step) {
           result.push(i);
         }
         break;
       }
-      case cronTime.includes("/"): {
+      case typeof cronTime === "string" && cronTime.indexOf("/") !== -1: {
         const [value, step] = cronTime.split("/");
         const start = value === "*" ? min : parseInt(value);
-        for (let i = start; i <= max; i += parseInt(step)) {
+        const stepNum = parseInt(step);
+        if (isNaN(start) || isNaN(stepNum)) break;
+        for (let i = start; i <= max; i += stepNum) {
           result.push(i);
         }
         break;
       }
-      case cronTime.includes(","): {
+      case typeof cronTime === "string" && cronTime.indexOf(",") !== -1: {
         const times = cronTime.split(",");
         for (let i = 0; i < times.length; i++) {
-          result.push(parseInt(times[i]));
+          const num = parseInt(times[i]);
+          if (!isNaN(num)) result.push(num);
         }
         break;
       }
       default:
-        result.push(parseInt(cronTime));
+        const num = parseInt(cronTime);
+        if (!isNaN(num)) result.push(num);
         break;
     }
     return result;
@@ -232,31 +270,45 @@ class CronParser<T extends string> implements ICronParser {
    * Gets the step value for a cron time string.
    */
   private getStep(cronTime: string): number {
-    const [, step] = cronTime.split("/");
-    const parsedStep = parseInt(step);
-    return isNaN(parsedStep) ? 1 : parsedStep;
+    if (typeof cronTime !== "string") return 1;
+    const parts = cronTime.split("/");
+    if (parts.length < 2) return 1;
+    const step = parseInt(parts[1]);
+    return isNaN(step) ? 1 : step;
   }
 
   /**
    * Checks if the given date matches the cron time.
    */
   private checkCronTime(cronTime: CronTime, date: Date): boolean {
-    if (cronTime.second && !cronTime.second.includes(date.getSeconds())) {
+    if (
+      !cronTime ||
+      !date ||
+      !cronTime.second ||
+      !cronTime.minute ||
+      !cronTime.hour ||
+      !cronTime.dayOfMonth ||
+      !cronTime.month ||
+      !cronTime.dayOfWeek
+    ) {
       return false;
     }
-    if (cronTime.minute && !cronTime.minute.includes(date.getMinutes())) {
+    if (!Array.isArray(cronTime.second) || !cronTime.second.includes(date.getSeconds())) {
       return false;
     }
-    if (cronTime.hour && !cronTime.hour.includes(date.getHours())) {
+    if (!Array.isArray(cronTime.minute) || !cronTime.minute.includes(date.getMinutes())) {
       return false;
     }
-    if (cronTime.dayOfMonth && !cronTime.dayOfMonth.includes(date.getDate())) {
+    if (!Array.isArray(cronTime.hour) || !cronTime.hour.includes(date.getHours())) {
       return false;
     }
-    if (cronTime.month && !cronTime.month.includes(date.getMonth() + 1)) {
+    if (!Array.isArray(cronTime.dayOfMonth) || !cronTime.dayOfMonth.includes(date.getDate())) {
       return false;
     }
-    if (cronTime.dayOfWeek && !cronTime.dayOfWeek.includes(date.getDay())) {
+    if (!Array.isArray(cronTime.month) || !cronTime.month.includes(date.getMonth() + 1)) {
+      return false;
+    }
+    if (!Array.isArray(cronTime.dayOfWeek) || !cronTime.dayOfWeek.includes(date.getDay())) {
       return false;
     }
     return true;
